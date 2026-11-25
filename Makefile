@@ -98,6 +98,8 @@ NA_DIR             ?= ../fleet-node-agent
 NA_IMAGE           ?= $(DOCKER_REGISTRY)/node-agent:$(IMAGE_TAG)
 UI_IMAGE           ?= $(DOCKER_REGISTRY)/telemetry-ui:$(IMAGE_TAG)
 ALERTS_IMAGE       ?= $(DOCKER_REGISTRY)/telemetry-alerts:$(IMAGE_TAG)
+MCP_IMAGE          ?= $(DOCKER_REGISTRY)/fleet-mcp:$(IMAGE_TAG)
+CLIENT_DIR         ?= platform-mvp/telemetry-client
 
 CRDS_DIR           ?= deploy/platform-mvp/crds
 OUT_DIR            ?= bin
@@ -479,6 +481,17 @@ build-telemetry-alerts-image:
 	$(need-image-name)
 	@echo "==> Building $(ALERTS_IMAGE)"
 	docker build -f $(UI_DIR)/Dockerfile.alerts -t $(ALERTS_IMAGE) $(UI_DIR)
+
+.PHONY: build-fleet-mcp-image push-fleet-mcp
+# The MCP server over the read API (platform-mvp/telemetry-client/cmd/fleet-mcp), for Azure AI Foundry agents and other remote MCP clients.
+build-fleet-mcp-image:
+	$(need-image-name)
+	@echo "==> Building $(MCP_IMAGE)"
+	docker build -t $(MCP_IMAGE) --build-arg VERSION=$(IMAGE_TAG) $(CLIENT_DIR)
+
+push-fleet-mcp:
+	$(need-image-name)
+	docker push $(MCP_IMAGE)
 
 # Build all images in parallel
 build-images-parallel:

@@ -1,0 +1,114 @@
+{{- if .Values.fleetMcp.enabled }}
+{{- $m := .Values.fleetMcp }}
+{{- $ns := $m.namespace }}
+{{- if and $m.ingress.enabled (not $m.ingress.host) }}
+{{- fail "fleetMcp.ingress.host is needed when fleetMcp.ingress.enabled is true" }}
+{{- end }}
+{{- if and $m.ingress.enabled (not $m.ingress.tlsSecretName) }}
+{{- fail "fleetMcp.ingress.tlsSecretName is needed: the read keys travel in headers, so the MCP endpoint is served over TLS only" }}
+{{- end }}
+# fleet-mcp: the read API as MCP tools (platform-mvp/telemetry-client/cmd/fleet-mcp), for Azure AI Foundry agents and other
+# remote MCP clients, at /mcp. It holds no key: every request brings a project's read key (X-API-Key or Authorization: Bearer)
+# and the server passes it to telemetry-ingest for that request only. Every tool reads; none changes anything.
+apiVersion: v1
+kind: Service
+metadata:
+  name: fleet-mcp
+  namespace: {{ $ns }}
+  labels:
+    app: fleet-mcp
+spec:
+  type: ClusterIP
+  selector:
+    app: fleet-mcp
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fleet-mcp
+  namespace: {{ $ns }}
+  labels:
+    app: fleet-mcp
+spec:
+  replicas: {{ $m.replicas }}
+  selector:
+    matchLabels:
+      app: fleet-mcp
+  template:
+    metadata:
+      labels:
+        app: fleet-mcp
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: fleet-mcp
+          image: "{{ $m.image.repository }}:{{ $m.image.tag }}"
+          imagePullPolicy: {{ $m.image.pullPolicy }}
+          args:
+            - http
+            - --listen=:8090
+            - --hub={{ default (printf "http://telemetry-ingest.%s.svc.cluster.local" $.Values.telemetryIngest.namespace) $m.hub }}
+            {{- with $m.defaultProject }}
+            - --project={{ . }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8090
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: {{ $m.runAsUser }}
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml $m.resources | nindent 12 }}
+{{- if $m.ingress.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: fleet-mcp
+  namespace: {{ $ns }}
+  labels:
+    app: fleet-mcp
+  {{- with $m.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $m.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  tls:
+    - hosts: [{{ $m.ingress.host | quote }}]
+      secretName: {{ $m.ingress.tlsSecretName }}
+  rules:
+    - host: {{ $m.ingress.host | quote }}
+      http:
+        paths:
+          # Only the MCP endpoint is published, not /healthz.
+          - path: /mcp
+            pathType: Exact
+            backend:
+              service:
+                name: fleet-mcp
+                port:
+                  name: http
+{{- end }}
+{{- end }}

@@ -286,6 +286,35 @@ telemetryUi:
     requests: { cpu: 10m, memory: 16Mi }
     limits: { cpu: 200m, memory: 64Mi }
 
+# fleet-mcp (platform-mvp/telemetry-client/cmd/fleet-mcp): the read API as MCP tools, for Azure AI Foundry agents and other remote MCP
+# clients. Read only, and it holds no key: each request brings a project's read key, which telemetry-ingest checks. Build and push the
+# image first (`make build-fleet-mcp-image push-fleet-mcp`). A remote client such as Foundry needs a public HTTPS endpoint: enable the
+# Ingress, with a TLS certificate (e.g. cert-manager: annotations: {cert-manager.io/cluster-issuer: <issuer>}).
+fleetMcp:
+  enabled: false
+  namespace: monitoring
+  replicas: 1
+  image:
+    repository: us-central1-docker.pkg.dev/fleetapi-513707/k8-pods-images/fleet-mcp
+    tag: dev
+    pullPolicy: Always
+  # Numeric UID of the distroless `nonroot` user.
+  runAsUser: 65532
+  # The read API every request goes to (scheme and host). Empty: the telemetry-ingest Service.
+  hub: ""
+  # The project of a request that names none (X-Fleet-Project). Empty: every request must name one.
+  defaultProject: ""
+  ingress:
+    enabled: false
+    className: ""
+    host: ""
+    # The Secret holding the certificate for host; required, the MCP endpoint is served over TLS only.
+    tlsSecretName: ""
+    annotations: {}
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { cpu: 500m, memory: 128Mi }
+
 # The alert service (platform-mvp/telemetry-ui, Dockerfile.alerts): checks every project for services that are not serving, with
 # nobody looking, and serves the result to the UI at /api/v1/projects/<project>/alerts (same read keys). It reads the project
 # list and read keys from the telemetry-ingest-keys Secret, so it must run in the same namespace as telemetryIngest. Build and push

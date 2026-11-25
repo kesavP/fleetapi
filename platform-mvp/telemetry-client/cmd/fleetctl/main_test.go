@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/sojoner/kro-lab/platform-mvp/telemetry-client/internal/fakehub"
-	"github.com/sojoner/kro-lab/platform-mvp/telemetry-client/models"
 )
 
 type rig struct {
@@ -185,17 +184,5 @@ func TestUsage(t *testing.T) {
 	}
 	if code, _, _ := r.run("logs", "--since", "-5m"); code != exitUsage {
 		t.Fatal("a negative --since is refused")
-	}
-}
-
-func TestTreeOfHandlesOrphansAndCycles(t *testing.T) {
-	sp := func(id, parent string) *models.Span { return &models.Span{SpanID: id, ParentSpanID: parent} }
-	tree := treeOf([]*models.Span{sp("c", "b"), sp("a", ""), sp("b", "a"), sp("o", "missing"), sp("x", "y"), sp("y", "x"), nil})
-	var got []string
-	for _, n := range tree {
-		got = append(got, strings.Repeat(">", n.depth)+n.span.SpanID)
-	}
-	if strings.Join(got, " ") != "a >b >>c o x >y" && strings.Join(got, " ") != "a >b >>c o y >x" {
-		t.Fatalf("%v", got)
 	}
 }

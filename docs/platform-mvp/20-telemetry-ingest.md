@@ -849,3 +849,26 @@ The Claude Code skill `.claude/skills/fleet-telemetry` lets Claude answer questi
 last hour?") by running `fleetctl` with a project's read key from `FLEET_READ_KEY_FILE`; it never sees or prints the key. The skill only
 reads, but it applies only when it is used: what else Claude may run in a session is up to Claude Code's permission settings, so keep
 cluster-changing commands (kubectl, helm) behind a prompt there.
+
+### The MCP server (Claude Code, Azure AI Foundry)
+
+`platform-mvp/telemetry-client/cmd/fleet-mcp` serves the same reads as MCP tools, read only: over stdio for Claude Code (with your key
+file), and over HTTP for remote clients such as an Azure AI Foundry agent. Over HTTP it holds no key: each request sends a project's read
+key (`X-API-Key`), which the server passes to telemetry-ingest for that request only. Deploy it with the hub chart:
+
+```sh
+make build-fleet-mcp-image push-fleet-mcp DOCKER_REGISTRY=... IMAGE_TAG=...
+# hub-services values:
+fleetMcp:
+  enabled: true
+  image: { repository: <registry>/fleet-mcp, tag: <tag> }
+  ingress:            # Foundry needs an HTTPS endpoint it can reach
+    enabled: true
+    className: nginx
+    host: mcp.example.com
+    tlsSecretName: fleet-mcp-tls
+    annotations: { cert-manager.io/cluster-issuer: <issuer> }
+```
+
+The Ingress publishes `/mcp` only and refuses to render without TLS. `hack/platform-mvp/test-fleet-mcp-chart.sh` checks the template. The
+client README has the Claude Code command and the Foundry set-up.
