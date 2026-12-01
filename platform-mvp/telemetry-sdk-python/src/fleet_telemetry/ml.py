@@ -24,7 +24,7 @@ import pyarrow as pa
 from .models import Incident
 
 if TYPE_CHECKING:
-    from .client import Client
+    from .client import AsyncClient, Client
 
 
 def series_key(metric: str, labels: dict[str, str] | Sequence[tuple[str, str]] | None, keep: Sequence[str] | None = None) -> str:
@@ -218,6 +218,25 @@ class Dataset:
         return TensorDataset(torch.from_numpy(np.ascontiguousarray(self.X[idx], dtype=np.float32)), torch.from_numpy(self.y[idx]))
 
 
+def _split_metrics(metrics: Sequence[str]) -> tuple[list[str], list[str]]:
+    """Gauges and counters (_total): counters are folded per step by their last value, whose step-to-step increase is the rate."""
+    return [m for m in metrics if not m.endswith("_total")], [m for m in metrics if m.endswith("_total")]
+
+
+def make_dataset(tables: Sequence[pa.Table], incidents: Sequence[Incident], start: datetime, end: datetime, *, step: int = 60,
+                 window: int = 30, stride: int = 1, app: str | None = None, horizon: timedelta = timedelta(0),
+                 keep_labels: Sequence[str] | None = None, series_filter: SeriesFilter | None = None, fill: str = "ffill") -> Dataset:
+    """A Dataset from metrics already exported at step (gauges with any agg, counters with agg="last") and the incidents: lined up,
+    counters turned into rates, cut into windows and labelled. build_dataset and build_dataset_async fetch and call this."""
+    tables = [t for t in tables if t.num_rows]
+    table = pa.concat_tables(tables, promote_options="default") if tables else pa.table({})
+    m = to_matrix(table, step, start, end, keep_labels, series_filter).fill(fill).rate()
+    m = Matrix(m.times, m.features, np.nan_to_num(m.values, nan=0.0))
+    X, starts, ends = windows(m, window, stride)
+    y = label_windows(starts, ends, incidents, app=app, horizon=horizon)
+    return Dataset(X=X.astype(np.float32), y=y, starts=starts, ends=ends, features=m.features, incidents=list(incidents))
+
+
 def build_dataset(client: Client, metrics: Sequence[str], start: datetime, end: datetime, *, step: int = 60, window: int = 30,
                   stride: int = 1, match: dict[str, str] | None = None, app: str | None = None, horizon: timedelta = timedelta(0),
                   keep_labels: Sequence[str] | None = None, series_filter: SeriesFilter | None = None, agg: str = "avg",
@@ -226,18 +245,26 @@ def build_dataset(client: Client, metrics: Sequence[str], start: datetime, end: 
     them with the incidents of app (all incidents when app is None). Gauges are folded per step by agg; counters always by their last
     value, whose step-to-step increase is the rate. keep_labels picks the labels that tell features apart; series_filter picks the
     series (ml.app_series(app) keeps one application's containers, whatever their pod)."""
-    counters = [m for m in metrics if m.endswith("_total")]
-    gauges = [m for m in metrics if not m.endswith("_total")]
+    gauges, counters = _split_metrics(metrics)
     tables = []
     if gauges:
         tables.append(client.export.metrics(gauges, start, end, match=match, step=step, agg=agg).to_arrow())
     if counters:
         tables.append(client.export.metrics(counters, start, end, match=match, step=step, agg="last").to_arrow())
-    tables = [t for t in tables if t.num_rows]
-    table = pa.concat_tables(tables, promote_options="default") if tables else pa.table({})
-    m = to_matrix(table, step, start, end, keep_labels, series_filter).fill(fill).rate()
-    m = Matrix(m.times, m.features, np.nan_to_num(m.values, nan=0.0))
-    X, starts, ends = windows(m, window, stride)
-    incidents = client.export.incidents(start, end)
-    y = label_windows(starts, ends, incidents, app=app, horizon=horizon)
-    return Dataset(X=X.astype(np.float32), y=y, starts=starts, ends=ends, features=m.features, incidents=incidents)
+    return make_dataset(tables, client.export.incidents(start, end), start, end, step=step, window=window, stride=stride, app=app,
+                        horizon=horizon, keep_labels=keep_labels, series_filter=series_filter, fill=fill)
+
+
+async def build_dataset_async(client: AsyncClient, metrics: Sequence[str], start: datetime, end: datetime, *, step: int = 60,
+                              window: int = 30, stride: int = 1, match: dict[str, str] | None = None, app: str | None = None,
+                              horizon: timedelta = timedelta(0), keep_labels: Sequence[str] | None = None,
+                              series_filter: SeriesFilter | None = None, agg: str = "avg", fill: str = "ffill") -> Dataset:
+    """build_dataset with an AsyncClient."""
+    gauges, counters = _split_metrics(metrics)
+    tables = []
+    if gauges:
+        tables.append(await client.export.metrics(gauges, start, end, match=match, step=step, agg=agg).to_arrow())
+    if counters:
+        tables.append(await client.export.metrics(counters, start, end, match=match, step=step, agg="last").to_arrow())
+    return make_dataset(tables, await client.export.incidents(start, end), start, end, step=step, window=window, stride=stride, app=app,
+                        horizon=horizon, keep_labels=keep_labels, series_filter=series_filter, fill=fill)

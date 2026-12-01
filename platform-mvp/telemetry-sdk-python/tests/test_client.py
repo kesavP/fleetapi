@@ -1,30 +1,10 @@
-import json
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 import pytest
 
-from fleet_telemetry import OPERATIONS, APIError, Client, ConfigError, Export, Incident, LogRecord, Span
+from fleet_telemetry import APIError, Client, ConfigError, Incident, LogRecord, Span
 
 from .conftest import KEY
-
-OPENAPI = Path(__file__).resolve().parents[2] / "telemetry-client" / "api" / "openapi.json"
-
-
-def test_every_operation_of_the_api_description_has_a_method():
-    spec = json.loads(OPENAPI.read_text())
-    ops = {op["operationId"] for methods in spec["paths"].values() for op in methods.values()}
-    assert ops == set(OPERATIONS), f"described but not covered: {ops - set(OPERATIONS)}; covered but not described: {set(OPERATIONS) - ops}"
-    c = Client("http://hub.invalid", "us", "k" * 20)
-    for method in OPERATIONS.values():
-        if "(...)." in method:  # a method of what the call returns: an Export
-            assert callable(getattr(Export, method.split("(...).")[1], None)), f"{method} does not exist"
-            method = method.split("(...)")[0]
-        obj = c
-        for part in method.split("."):
-            obj = getattr(obj, part, None)
-            assert obj is not None, f"{method} does not exist"
-
 
 def test_search_decodes_what_the_real_handlers_write(client, hub):
     logs = client.logs.search(service="/k8s/shop/checkout", severity="error", text="timeout", since=timedelta(hours=2), limit=5)

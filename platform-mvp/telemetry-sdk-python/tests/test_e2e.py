@@ -12,7 +12,9 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from fleet_telemetry import APIError, Client, ml
+import asyncio
+
+from fleet_telemetry import APIError, AsyncClient, Client, ml
 
 pytestmark = pytest.mark.e2e
 
@@ -114,3 +116,13 @@ def test_a_read_key_cannot_export(c):
     with pytest.raises(APIError) as e:
         Client(HUB, "shop", "0123456789abcdef0123456789abcdef", retries=0).export.describe()
     assert e.value.status == 403
+
+
+def test_the_async_client_reads_the_same(c, base):
+    async def go():
+        async with AsyncClient(HUB, os.environ.get("FLEET_E2E_PROJECT", "shop")) as a:
+            ex = a.export.logs(base, base + timedelta(hours=3))
+            return await ex.count(), await ex.to_arrow(), await a.export.incidents(base)
+    n, t, incidents = asyncio.run(go())
+    assert n == 210 and t.equals(c.export.logs(base, base + timedelta(hours=3)).to_arrow())
+    assert [i.app for i in incidents] == ["/k8s/shop/checkout"]

@@ -7,17 +7,18 @@
         errors = c.logs.search(service="/k8s/shop/checkout", severity="error", since=timedelta(hours=1))
         table = c.export.logs("2026-11-01T00:00:00Z", "2026-11-08T00:00:00Z").to_arrow()
 
-See fleet_telemetry.ml for training datasets.
+AsyncClient is the same, awaited. fleet_telemetry.ml makes training datasets; fleet_telemetry.lowlevel is the generated layer underneath
+(every operation as sync, sync_detailed, asyncio and asyncio_detailed).
 """
 
-from .client import OPERATIONS, Client
+from .client import OPERATIONS, AsyncClient, Client
 from .errors import APIError, ConfigError, ExportIncomplete, ExportTooLarge, FleetError, RateLimited
-from .export import Chunk, Export
+from .export import AsyncExport, Chunk, Export
 from .models import Incident, LogRecord, MetricResult, MetricSeries, Span
 
 __version__ = "0.1.0"
 
 __all__ = [
-    "Client", "OPERATIONS", "Export", "Chunk", "LogRecord", "Span", "MetricSeries", "MetricResult", "Incident",
+    "Client", "AsyncClient", "OPERATIONS", "Export", "AsyncExport", "Chunk", "LogRecord", "Span", "MetricSeries", "MetricResult", "Incident",
     "FleetError", "ConfigError", "APIError", "RateLimited", "ExportTooLarge", "ExportIncomplete", "__version__",
 ]

@@ -1,21 +1,33 @@
-"""The HTTP layer: the key, retries, and the hub's errors as exceptions. The key is sent in X-API-Key and is never in a repr, a log line or
-an exception."""
+"""The layer between the hand-written API and the generated one (_generated): the key, retries, and the hub's errors as exceptions.
+
+Every call goes through a generated operation module (_generated.api.<tag>.<operation>): Transport.call runs its sync_detailed,
+Transport.acall its asyncio_detailed, and the stream methods send the request its _get_kwargs builds, with the generated client's httpx
+client, so an export is read as it arrives instead of being buffered. The key is the generated client's token, sent in X-API-Key; it is
+never in a repr or an exception.
+"""
 
 from __future__ import annotations
 
+import asyncio
+import json
 import os
 import random
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Iterator, Mapping, Sequence
+from types import ModuleType
+from typing import Any, Iterator
 
 import httpx
 
-from .errors import APIError, ConfigError, RateLimited
+from ._generated.client import AuthenticatedClient
+from ._generated.errors import UnexpectedStatus
+from ._generated.models.error import Error
+from .errors import APIError, ConfigError, ExportTooLarge, RateLimited
 
 USER_AGENT = "fleet-telemetry-python"
 RETRY_STATUSES = {429, 502, 503, 504}
+NETWORK_ERRORS = (httpx.ConnectError, httpx.ReadTimeout, httpx.WriteTimeout, httpx.PoolTimeout, httpx.RemoteProtocolError)
 
 
 def resolve_key(key: str | None) -> str:
@@ -60,113 +72,157 @@ def time_range(since: timedelta | None, start: datetime | str | None, end: datet
                default: timedelta = timedelta(hours=1)) -> tuple[datetime, datetime]:
     """[start, end): end defaults to now, start to end - since (or end - default)."""
     e = as_utc(end) if end is not None else datetime.now(timezone.utc)
-    if start is not None:
-        s = as_utc(start)
-    else:
-        s = e - (since if since is not None else default)
+    s = as_utc(start) if start is not None else e - (since if since is not None else default)
     if not s < e:
         raise ValueError("start must be before end")
     return s, e
 
 
-class Transport:
-    def __init__(self, hub: str, key: str, *, timeout: float, retries: int, http_client: httpx.Client | None = None):
-        u = httpx.URL(hub.strip())
-        if u.scheme not in ("http", "https") or not u.host:
-            raise ConfigError(f"the hub must be an http(s) URL such as https://hub.example.com, not {hub!r}")
-        if u.query or u.fragment:
-            raise ConfigError("the hub URL must not have a query or a fragment")
-        self.base = str(u).rstrip("/") + "/api/v1"
-        self.retries = max(0, retries)
-        self._key = key
-        self._owned = http_client is None
-        self.http = http_client or httpx.Client(timeout=httpx.Timeout(timeout, connect=10.0), follow_redirects=False)
+class RawClient(AuthenticatedClient):
+    """The generated client, with a repr that leaves the key out (the generated one shows every field)."""
+
+    __slots__ = ()
 
     def __repr__(self) -> str:
-        return f"Transport({self.base!r})"
+        return f"AuthenticatedClient(base_url={self._base_url!r})"
 
-    def close(self) -> None:
-        if self._owned:
-            self.http.close()
 
-    def _headers(self, accept: str = "application/json") -> dict[str, str]:
-        return {"X-API-Key": self._key, "Accept": accept, "User-Agent": USER_AGENT}
+def raw_client(hub: str, key: str, *, timeout: float, httpx_args: dict[str, Any] | None, verify_ssl: Any) -> RawClient:
+    u = httpx.URL(hub.strip())
+    if u.scheme not in ("http", "https") or not u.host:
+        raise ConfigError(f"the hub must be an http(s) URL such as https://hub.example.com, not {hub!r}")
+    if u.query or u.fragment:
+        raise ConfigError("the hub URL must not have a query or a fragment")
+    return RawClient(base_url=str(u).rstrip("/") + "/api/v1", token=key, prefix="", auth_header_name="X-API-Key",
+                     headers={"User-Agent": USER_AGENT}, timeout=httpx.Timeout(timeout, connect=10.0), verify_ssl=verify_ssl,
+                     follow_redirects=False, raise_on_unexpected_status=True, httpx_args=dict(httpx_args or {}))
 
-    @staticmethod
-    def _params(params: Mapping[str, Any] | None) -> list[tuple[str, str]]:
-        out: list[tuple[str, str]] = []
-        for k, v in (params or {}).items():
-            if v is None or v is False:  # an unset filter, or a switch that is off
-                continue
-            if isinstance(v, bool):
-                if v:
-                    out.append((k, "true"))
-            elif isinstance(v, (list, tuple)):
-                out.extend((k, str(x)) for x in v)
-            elif isinstance(v, datetime):
-                out.append((k, iso(v)))  # type: ignore[arg-type]
-            else:
-                out.append((k, str(v)))
-        return out
 
-    def _sleep(self, attempt: int, retry_after: str | None) -> None:
-        if retry_after:
-            try:
-                time.sleep(min(float(retry_after), 60.0))
-                return
-            except ValueError:
-                pass
-        time.sleep(min(0.5 * 2**attempt, 20.0) * (0.5 + random.random() / 2))
+def error_of(status: int, parsed: Any, content: bytes | None, headers: Any = None) -> APIError:
+    """The SDK's exception for an answer that is not a success: the hub's own message, from the generated Error model or the raw body."""
+    msg, rows = None, None
+    if isinstance(parsed, Error):
+        msg = parsed.error or None
+        rows = parsed.additional_properties.get("rows")
+    elif content:
+        try:
+            body = json.loads(content)
+            if isinstance(body, dict):
+                msg, rows = body.get("error"), body.get("rows")
+        except ValueError:
+            pass
+    msg = msg or httpx.codes.get_reason_phrase(status) or "error"
+    if status == 429:
+        return RateLimited(status, msg, retry_after=(headers or {}).get("Retry-After"))
+    if status == 413:
+        return ExportTooLarge(status, msg, rows=rows)
+    return APIError(status, msg)
 
-    def _send(self, path: str, params: Mapping[str, Any] | None, accept: str, stream: bool) -> httpx.Response:
-        url = self.base + path
-        q = self._params(params)
+
+def _backoff(attempt: int, retry_after: str | None) -> float:
+    if retry_after:
+        try:
+            return min(float(retry_after), 60.0)
+        except ValueError:
+            pass
+    return min(0.5 * 2**attempt, 20.0) * (0.5 + random.random() / 2)
+
+
+class Transport:
+    def __init__(self, raw: RawClient, retries: int):
+        self.raw = raw
+        self.retries = max(0, retries)
+
+    def __repr__(self) -> str:
+        return f"Transport({self.raw!r})"
+
+    # -- one generated operation, with retries; returns its parsed answer or raises
+
+    def _outcome(self, attempt: int, status: int, parsed: Any, content: bytes | None, headers: Any) -> tuple[bool, float]:
+        """Whether to retry, and after how long; raises when it is an error not to retry."""
+        if status in RETRY_STATUSES and attempt < self.retries:
+            return True, _backoff(attempt, (headers or {}).get("Retry-After"))
+        if status >= 400:
+            raise error_of(status, parsed, content, headers)
+        return False, 0.0
+
+    def call(self, op: ModuleType, *args: Any, **kw: Any) -> Any:
         for attempt in range(self.retries + 1):
             try:
-                req = self.http.build_request("GET", url, params=q, headers=self._headers(accept))
-                res = self.http.send(req, stream=stream)
-            except (httpx.ConnectError, httpx.ReadTimeout, httpx.RemoteProtocolError) as e:
+                res = op.sync_detailed(*args, client=self.raw, **kw)
+                status, parsed, content, headers = int(res.status_code), res.parsed, res.content, res.headers
+            except UnexpectedStatus as e:
+                status, parsed, content, headers = e.status_code, None, e.content, None
+            except NETWORK_ERRORS as e:
                 if attempt == self.retries:
                     raise APIError(0, f"the hub could not be reached: {type(e).__name__}") from None
-                self._sleep(attempt, None)
+                time.sleep(_backoff(attempt, None))
                 continue
-            if res.status_code in RETRY_STATUSES and attempt < self.retries:
-                retry_after = res.headers.get("Retry-After")
-                res.close()
-                self._sleep(attempt, retry_after)
-                continue
-            if res.status_code >= 400:
-                raise error_of(res)
-            return res
+            retry, wait = self._outcome(attempt, status, parsed, content, headers)
+            if not retry:
+                return parsed
+            time.sleep(wait)
         raise AssertionError("unreachable")
 
-    def get_json(self, path: str, params: Mapping[str, Any] | None = None) -> Any:
-        res = self._send(path, params, "application/json", stream=False)
-        return res.json().get("data")
+    async def acall(self, op: ModuleType, *args: Any, **kw: Any) -> Any:
+        for attempt in range(self.retries + 1):
+            try:
+                res = await op.asyncio_detailed(*args, client=self.raw, **kw)
+                status, parsed, content, headers = int(res.status_code), res.parsed, res.content, res.headers
+            except UnexpectedStatus as e:
+                status, parsed, content, headers = e.status_code, None, e.content, None
+            except NETWORK_ERRORS as e:
+                if attempt == self.retries:
+                    raise APIError(0, f"the hub could not be reached: {type(e).__name__}") from None
+                await asyncio.sleep(_backoff(attempt, None))
+                continue
+            retry, wait = self._outcome(attempt, status, parsed, content, headers)
+            if not retry:
+                return parsed
+            await asyncio.sleep(wait)
+        raise AssertionError("unreachable")
 
-    def stream(self, path: str, params: Mapping[str, Any] | None, accept: str) -> httpx.Response:
-        """A streamed GET; the caller closes the response."""
-        return self._send(path, params, accept, stream=True)
+    # -- a streamed answer: the generated module builds the request, httpx streams it; the caller closes the response
 
+    def _request(self, http: httpx.Client | httpx.AsyncClient, op: ModuleType, args: tuple, kw: dict, accept: str) -> httpx.Request:
+        k = op._get_kwargs(*args, **kw)
+        return http.build_request(k["method"].upper(), k["url"], params=k.get("params"), headers={"Accept": accept})
 
-def error_of(res: httpx.Response) -> APIError:
-    if not res.is_stream_consumed:
-        res.read()
-    body: dict[str, Any] = {}
-    try:
-        body = res.json()
-    except ValueError:
-        pass
-    msg = body.get("error") if isinstance(body, dict) else None
-    msg = msg or res.reason_phrase or "error"
-    res.close()
-    if res.status_code == 429:
-        return RateLimited(res.status_code, msg, retry_after=res.headers.get("Retry-After"))
-    if res.status_code == 413:
-        from .errors import ExportTooLarge
+    def stream(self, op: ModuleType, *args: Any, accept: str, **kw: Any) -> httpx.Response:
+        http = self.raw.get_httpx_client()
+        for attempt in range(self.retries + 1):
+            try:
+                res = http.send(self._request(http, op, args, kw, accept), stream=True)
+            except NETWORK_ERRORS as e:
+                if attempt == self.retries:
+                    raise APIError(0, f"the hub could not be reached: {type(e).__name__}") from None
+                time.sleep(_backoff(attempt, None))
+                continue
+            if res.status_code < 400:
+                return res
+            res.read()
+            res.close()
+            retry, wait = self._outcome(attempt, res.status_code, None, res.content, res.headers)
+            time.sleep(wait)
+        raise AssertionError("unreachable")
 
-        return ExportTooLarge(res.status_code, msg, rows=body.get("rows"))
-    return APIError(res.status_code, msg)
+    async def astream(self, op: ModuleType, *args: Any, accept: str, **kw: Any) -> httpx.Response:
+        http = self.raw.get_async_httpx_client()
+        for attempt in range(self.retries + 1):
+            try:
+                res = await http.send(self._request(http, op, args, kw, accept), stream=True)
+            except NETWORK_ERRORS as e:
+                if attempt == self.retries:
+                    raise APIError(0, f"the hub could not be reached: {type(e).__name__}") from None
+                await asyncio.sleep(_backoff(attempt, None))
+                continue
+            if res.status_code < 400:
+                return res
+            await res.aread()
+            await res.aclose()
+            retry, wait = self._outcome(attempt, res.status_code, None, res.content, res.headers)
+            await asyncio.sleep(wait)
+        raise AssertionError("unreachable")
 
 
 class ResponseReader:
@@ -197,9 +253,3 @@ class ResponseReader:
 
     def close(self) -> None:
         self.closed = True
-
-
-def join(xs: Sequence[str] | str | None) -> list[str] | None:
-    if xs is None:
-        return None
-    return [xs] if isinstance(xs, str) else list(xs)

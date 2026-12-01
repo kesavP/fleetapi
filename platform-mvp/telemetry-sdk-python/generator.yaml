@@ -1,0 +1,7 @@
+# openapi-python-client configuration for src/fleet_telemetry/_generated (see the Makefile).
+# The export streams are Arrow, Parquet or NDJSON: the generator knows only application/octet-stream for binary bodies, so they are read as
+# that (the generated export functions buffer the whole body; Client.export streams instead).
+content_type_overrides:
+  application/vnd.apache.arrow.stream: application/octet-stream
+  application/vnd.apache.parquet: application/octet-stream
+  application/x-ndjson: application/octet-stream
