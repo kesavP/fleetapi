@@ -872,3 +872,30 @@ fleetMcp:
 
 The Ingress publishes `/mcp` only and refuses to render without TLS. `hack/platform-mvp/test-fleet-mcp-chart.sh` checks the template. The
 client README has the Claude Code command and the Foundry set-up.
+
+## Bulk export and the Python SDK (training your own models)
+
+`GET /api/v1/projects/{project}/export/{logs|spans|metrics}` streams a time range as Arrow (default), Parquet or NDJSON, and
+`/export/incidents` gives the incidents that overlap it, with their timings: the labels. ClickHouse writes the format itself, through its
+HTTP interface (`--clickhouse-http-url`), so no row passes through Go; every value a caller chooses is a ClickHouse query parameter.
+
+| Rule | How |
+|---|---|
+| Who | an **export key** (`exportKeys` in the projects file; the chart adds `<cluster>.export` to `telemetry-ingest-keys` when `telemetryIngest.export.enabled`). It reads like a read key; a read key gets 403 on export, so the key a browser holds cannot pull a project's history. |
+| Ranges | half-open, `[from, to)`: consecutive ranges never share a row. At most `--export-max-range` (24h) a call. |
+| Size | each export is counted first; over `--export-max-rows` (10M) answers 413 with the count, and `/export/{dataset}/count` answers whatever the size. The count goes out as `X-Fleet-Rows`, so a client can tell a stream that broke off. |
+| Load | `--export-concurrency` (2) exports per project at a time, 429 beyond; `--export-max-execution` (10m) per query in ClickHouse. |
+| Usage | every export is logged with its project, dataset, format, rows and bytes: the record to bill or limit from. |
+
+Metrics come with their labels (`metric, labels, time, value`), raw or one row per series and `step`, folded by `agg` (avg, min, max, or last
+for counters). Off unless `--export`.
+
+The API is described twice from one source: `telemetry-client/api/swagger.json` (Swagger 2.0, which go-swagger reads) and
+`telemetry-client/api/openapi.json` (OpenAPI 3.0.3, the published description, converted by `api/openapi3.py` in `make generate`).
+`server/apispec_test.go` checks that every route, export included, is described and answers.
+
+`platform-mvp/telemetry-sdk-python` (`fleet-telemetry` on PyPI) reads it all: search, export to Arrow, pandas or resumable Parquet files
+(chunked, split on 413, waiting on 429, checked against `X-Fleet-Rows`), the incidents, and `fleet_telemetry.ml` to turn metrics and incidents
+into labelled windows with time-based splits (and a PyTorch dataset). `hack/platform-mvp/test-telemetry-sdk-e2e.sh` runs it against a real
+ClickHouse and telemetry-ingest.
+
