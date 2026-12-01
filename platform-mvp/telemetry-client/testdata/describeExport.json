@@ -1,0 +1,134 @@
+{
+  "data": {
+    "concurrency": 2,
+    "datasets": {
+      "incidents": {
+        "columns": [],
+        "formats": [
+          "json"
+        ]
+      },
+      "logs": {
+        "columns": [
+          {
+            "name": "time",
+            "type": "timestamp (ns, UTC)"
+          },
+          {
+            "name": "service",
+            "type": "string"
+          },
+          {
+            "name": "severity",
+            "type": "string"
+          },
+          {
+            "name": "severity_number",
+            "type": "uint8"
+          },
+          {
+            "name": "body",
+            "type": "string"
+          },
+          {
+            "name": "trace_id",
+            "type": "string"
+          },
+          {
+            "name": "span_id",
+            "type": "string"
+          },
+          {
+            "name": "resource",
+            "type": "map\u003cstring,string\u003e"
+          },
+          {
+            "name": "attributes",
+            "type": "map\u003cstring,string\u003e"
+          }
+        ]
+      },
+      "metrics": {
+        "columns": [
+          {
+            "name": "metric",
+            "type": "string"
+          },
+          {
+            "name": "labels",
+            "type": "map\u003cstring,string\u003e"
+          },
+          {
+            "name": "time",
+            "type": "timestamp (ms, UTC)"
+          },
+          {
+            "name": "value",
+            "type": "float64"
+          }
+        ]
+      },
+      "spans": {
+        "columns": [
+          {
+            "name": "time",
+            "type": "timestamp (ns, UTC)"
+          },
+          {
+            "name": "trace_id",
+            "type": "string"
+          },
+          {
+            "name": "span_id",
+            "type": "string"
+          },
+          {
+            "name": "parent_span_id",
+            "type": "string"
+          },
+          {
+            "name": "name",
+            "type": "string"
+          },
+          {
+            "name": "kind",
+            "type": "string"
+          },
+          {
+            "name": "service",
+            "type": "string"
+          },
+          {
+            "name": "duration_ns",
+            "type": "uint64"
+          },
+          {
+            "name": "status",
+            "type": "string"
+          },
+          {
+            "name": "status_message",
+            "type": "string"
+          },
+          {
+            "name": "resource",
+            "type": "map\u003cstring,string\u003e"
+          },
+          {
+            "name": "attributes",
+            "type": "map\u003cstring,string\u003e"
+          }
+        ]
+      }
+    },
+    "formats": [
+      "arrow",
+      "parquet",
+      "ndjson"
+    ],
+    "max_range_seconds": 3153600000,
+    "max_rows": 1000000,
+    "range": "half-open: from is included, to is not"
+  }
+}
+

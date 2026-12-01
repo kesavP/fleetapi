@@ -1,0 +1,29 @@
+{
+  "data": [
+    {
+      "id": "inc-0001",
+      "project": "us",
+      "title": "checkout is failing",
+      "app": "/k8s/shop/checkout",
+      "severity": "critical",
+      "state": "resolved",
+      "source": "detected",
+      "resolution": "fixed",
+      "started_at": "2026-11-23T10:00:00Z",
+      "created_at": "2026-11-23T10:02:00Z",
+      "updated_at": "2026-11-23T10:40:00Z",
+      "acknowledged_at": "2026-11-23T10:05:00Z",
+      "resolved_at": "2026-11-23T10:40:00Z",
+      "reopened": 0,
+      "timing": {
+        "detect_seconds": 120,
+        "acknowledge_seconds": 180,
+        "resolve_seconds": 2400
+      },
+      "version": 0,
+      "evidence": [],
+      "allowed_transitions": null
+    }
+  ]
+}
+

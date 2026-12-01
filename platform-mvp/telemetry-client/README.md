@@ -4,9 +4,10 @@ A client for the hub's read API (telemetry-ingest): the logs, traces and metrics
 
 | Part | What |
 |---|---|
+| `api/openapi.json` | The same description as OpenAPI 3.0.3, the one to publish and generate other languages' clients from. Converted from `swagger.json` by `api/openapi3.py` (`make generate`); do not edit by hand. |
 | `api/swagger.json` | The API description (Swagger 2.0): the contract. telemetry-ingest's tests check that the server answers every operation in it and that every logs/traces/metrics route it serves is in it. |
 | `client/`, `models/` | The Go client, **generated** from the spec by go-swagger (`make generate`) and committed. Do not edit by hand. |
-| `fleet/` | A thin wrapper: `fleet.New(hub, project, readKey)` gives `.Logs`, `.Traces`, `.Metrics`, plus `Since`, `Match`, `Explain`. |
+| `fleet/` | A thin wrapper: `fleet.New(hub, project, key)` gives `.Logs`, `.Traces`, `.Metrics`, `.Export` (bulk export, with an export key), plus `Since`, `Match`, `Explain`. |
 | `cmd/fleetctl` | A command-line tool on top, also used by the Claude Code skill `fleet-telemetry`. |
 | `cmd/fleet-mcp` | An MCP server on top: the same reads as MCP tools, for Claude Code (stdio) and for Azure AI Foundry agents or any remote MCP client (HTTP). |
 

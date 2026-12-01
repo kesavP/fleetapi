@@ -10,6 +10,7 @@ import (
 	httptransport "github.com/go-openapi/runtime/client"
 	"github.com/go-openapi/strfmt"
 
+	"github.com/sojoner/kro-lab/platform-mvp/telemetry-client/client/export"
 	"github.com/sojoner/kro-lab/platform-mvp/telemetry-client/client/logs"
 	"github.com/sojoner/kro-lab/platform-mvp/telemetry-client/client/metrics"
 	"github.com/sojoner/kro-lab/platform-mvp/telemetry-client/client/traces"
@@ -57,6 +58,7 @@ func New(transport runtime.ClientTransport, formats strfmt.Registry) *FleetTelem
 
 	cli := new(FleetTelemetry)
 	cli.Transport = transport
+	cli.Export = export.New(transport, formats)
 	cli.Logs = logs.New(transport, formats)
 	cli.Metrics = metrics.New(transport, formats)
 	cli.Traces = traces.New(transport, formats)
@@ -104,6 +106,8 @@ func (cfg *TransportConfig) WithSchemes(schemes []string) *TransportConfig {
 
 // FleetTelemetry is a client for fleet telemetry
 type FleetTelemetry struct {
+	Export export.ClientService
+
 	Logs logs.ClientService
 
 	Metrics metrics.ClientService
@@ -116,6 +120,7 @@ type FleetTelemetry struct {
 // SetTransport changes the transport on the client and all its subresources
 func (c *FleetTelemetry) SetTransport(transport runtime.ClientTransport) {
 	c.Transport = transport
+	c.Export.SetTransport(transport)
 	c.Logs.SetTransport(transport)
 	c.Metrics.SetTransport(transport)
 	c.Traces.SetTransport(transport)

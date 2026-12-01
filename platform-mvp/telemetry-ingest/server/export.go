@@ -20,6 +20,7 @@ import (
 //
 //	GET /api/v1/projects/{project}/export                 what can be exported: the datasets, their columns, the formats and the limits
 //	GET /api/v1/projects/{project}/export/{dataset}       logs, spans or metrics for [from, to), streamed as arrow (default), parquet or ndjson
+//	GET /api/v1/projects/{project}/export/{dataset}/count how many rows that export has (whatever the size), to plan the ranges
 //	GET /api/v1/projects/{project}/export/incidents       the incidents that overlap [from, to), with their timings: the labels
 //
 // It takes an EXPORT key (exportKeys in the projects file): a read key gets 403, since an export reads a project's history in a few calls.
@@ -67,6 +68,7 @@ func (e *Export) Register(mux *http.ServeMux) {
 	const base = "GET /api/v1/projects/{project}/export"
 	mux.HandleFunc(base, e.auth(e.describe))
 	mux.HandleFunc(base+"/{dataset}", e.auth(e.export))
+	mux.HandleFunc(base+"/{dataset}/count", e.auth(e.count))
 }
 
 func (e *Export) auth(fn func(w http.ResponseWriter, r *http.Request, project string)) http.HandlerFunc {
@@ -191,6 +193,28 @@ func (e *Export) query(r *http.Request, project, dataset string) (store.ExportQu
 	return q, nil
 }
 
+func (e *Export) count(w http.ResponseWriter, r *http.Request, project string) {
+	dataset := r.PathValue("dataset")
+	if _, ok := store.ExportDatasets[dataset]; !ok {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such dataset: logs, spans or metrics"})
+		return
+	}
+	q, err := e.query(r, project, dataset)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), countTimeout)
+	defer cancel()
+	rows, err := e.Store.Count(ctx, q)
+	if err != nil {
+		e.Log.Error("export count failed", "project", project, "dataset", dataset, "error", err)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "the store could not count the export"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"rows": rows, "max_rows": e.MaxRows}})
+}
+
 func (e *Export) export(w http.ResponseWriter, r *http.Request, project string) {
 	dataset := r.PathValue("dataset")
 	if dataset == "incidents" && e.Incidents != nil {
@@ -228,10 +252,6 @@ func (e *Export) export(w http.ResponseWriter, r *http.Request, project string) 
 	if err != nil {
 		e.Log.Error("export count failed", "project", project, "dataset", dataset, "error", err)
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "the store could not count the export"})
-		return
-	}
-	if r.URL.Query().Get("count_only") == "true" {
-		writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"rows": rows}})
 		return
 	}
 	if rows > e.MaxRows {

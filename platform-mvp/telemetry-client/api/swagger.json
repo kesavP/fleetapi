@@ -3,7 +3,7 @@
   "info": {
     "title": "Fleet telemetry read API",
     "version": "1.0.0",
-    "description": "Reads what the platform's agents sent to the hub's telemetry-ingest: logs, traces and metrics. Every call takes a project's read key in the X-API-Key header; a key reads only its own project."
+    "description": "Reads what the platform's agents sent to the hub's telemetry-ingest: logs, traces and metrics, and exports them in bulk for training models. Every call takes a project's key in the X-API-Key header; a key reads only its own project. The search calls take a read key; the export calls take an export key, which reads as well."
   },
   "basePath": "/api/v1",
   "schemes": [
@@ -34,6 +34,10 @@
     },
     {
       "name": "metrics"
+    },
+    {
+      "name": "export",
+      "description": "Bulk export of a time range as Arrow, Parquet or NDJSON, with the incidents as labels. Needs an export key."
     }
   ],
   "paths": {
@@ -680,6 +684,840 @@
           }
         }
       }
+    },
+    "/projects/{project}/export/logs": {
+      "get": {
+        "operationId": "exportLogs",
+        "tags": [
+          "export"
+        ],
+        "summary": "Export logs for a time range, streamed.",
+        "produces": [
+          "application/vnd.apache.arrow.stream",
+          "application/vnd.apache.parquet",
+          "application/x-ndjson",
+          "application/json"
+        ],
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "type": "string",
+            "required": true,
+            "description": "The project the key belongs to."
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "type": "string",
+            "description": "Start of the range, included: RFC 3339 or unix seconds.",
+            "required": true
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "type": "string",
+            "description": "End of the range, not included: RFC 3339 or unix seconds. Default: now. At most the server's max_range_seconds after from.",
+            "required": false
+          },
+          {
+            "name": "service",
+            "in": "query",
+            "type": "string",
+            "description": "Application id, e.g. /k8s/shop/checkout.",
+            "required": false
+          },
+          {
+            "name": "severity",
+            "in": "query",
+            "type": "string",
+            "description": "Severity text, e.g. error (case does not matter).",
+            "required": false
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "type": "string",
+            "description": "arrow (an Arrow IPC stream), parquet or ndjson (one JSON object per line).",
+            "required": false,
+            "enum": [
+              "arrow",
+              "parquet",
+              "ndjson"
+            ],
+            "default": "arrow"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The rows, oldest first, in the format asked for. X-Fleet-Rows is how many rows the stream has: a stream with fewer broke off.",
+            "schema": {
+              "type": "file"
+            },
+            "headers": {
+              "X-Fleet-Rows": {
+                "type": "integer",
+                "format": "int64",
+                "description": "How many rows the stream has."
+              },
+              "X-Fleet-Range": {
+                "type": "string",
+                "description": "The range exported, from/to in RFC 3339."
+              }
+            }
+          },
+          "400": {
+            "description": "The request is wrong (the message says how).",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "401": {
+            "description": "No API key.",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "403": {
+            "description": "The key cannot export this project (export needs an export key).",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "404": {
+            "description": "No such dataset.",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "413": {
+            "description": "More rows than one export may return: split the range (the body has the count).",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "429": {
+            "description": "The project already runs as many exports as it may: retry after Retry-After seconds.",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "502": {
+            "description": "The store could not run the export.",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      }
+    },
+    "/projects/{project}/export/logs/count": {
+      "get": {
+        "operationId": "countLogs",
+        "tags": [
+          "export"
+        ],
+        "summary": "How many rows exportLogs would return for the same parameters, whatever the size.",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "type": "string",
+            "required": true,
+            "description": "The project the key belongs to."
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "type": "string",
+            "description": "Start of the range, included: RFC 3339 or unix seconds.",
+            "required": true
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "type": "string",
+            "description": "End of the range, not included: RFC 3339 or unix seconds. Default: now. At most the server's max_range_seconds after from.",
+            "required": false
+          },
+          {
+            "name": "service",
+            "in": "query",
+            "type": "string",
+            "description": "Application id, e.g. /k8s/shop/checkout.",
+            "required": false
+          },
+          {
+            "name": "severity",
+            "in": "query",
+            "type": "string",
+            "description": "Severity text, e.g. error (case does not matter).",
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The count.",
+            "schema": {
+              "$ref": "#/definitions/CountResponse"
+            }
+          },
+          "400": {
+            "description": "The request is wrong (the message says how).",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "401": {
+            "description": "No API key.",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "403": {
+            "description": "The key cannot export this project (export needs an export key).",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "404": {
+            "description": "No such dataset.",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "502": {
+            "description": "The store could not run the export.",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      }
+    },
+    "/projects/{project}/export/spans": {
+      "get": {
+        "operationId": "exportSpans",
+        "tags": [
+          "export"
+        ],
+        "summary": "Export spans for a time range, streamed.",
+        "produces": [
+          "application/vnd.apache.arrow.stream",
+          "application/vnd.apache.parquet",
+          "application/x-ndjson",
+          "application/json"
+        ],
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "type": "string",
+            "required": true,
+            "description": "The project the key belongs to."
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "type": "string",
+            "description": "Start of the range, included: RFC 3339 or unix seconds.",
+            "required": true
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "type": "string",
+            "description": "End of the range, not included: RFC 3339 or unix seconds. Default: now. At most the server's max_range_seconds after from.",
+            "required": false
+          },
+          {
+            "name": "service",
+            "in": "query",
+            "type": "string",
+            "description": "Application id.",
+            "required": false
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "type": "string",
+            "description": "Span name, e.g. POST /checkout.",
+            "required": false
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "type": "string",
+            "description": "ok, error or unset.",
+            "required": false,
+            "enum": [
+              "ok",
+              "error",
+              "unset"
+            ]
+          },
+          {
+            "name": "root",
+            "in": "query",
+            "type": "boolean",
+            "description": "Only root spans: one per request.",
+            "required": false
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "type": "string",
+            "description": "arrow (an Arrow IPC stream), parquet or ndjson (one JSON object per line).",
+            "required": false,
+            "enum": [
+              "arrow",
+              "parquet",
+              "ndjson"
+            ],
+            "default": "arrow"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The rows, oldest first, in the format asked for. X-Fleet-Rows is how many rows the stream has: a stream with fewer broke off.",
+            "schema": {
+              "type": "file"
+            },
+            "headers": {
+              "X-Fleet-Rows": {
+                "type": "integer",
+                "format": "int64",
+                "description": "How many rows the stream has."
+              },
+              "X-Fleet-Range": {
+                "type": "string",
+                "description": "The range exported, from/to in RFC 3339."
+              }
+            }
+          },
+          "400": {
+            "description": "The request is wrong (the message says how).",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "401": {
+            "description": "No API key.",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "403": {
+            "description": "The key cannot export this project (export needs an export key).",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "404": {
+            "description": "No such dataset.",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "413": {
+            "description": "More rows than one export may return: split the range (the body has the count).",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "429": {
+            "description": "The project already runs as many exports as it may: retry after Retry-After seconds.",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "502": {
+            "description": "The store could not run the export.",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      }
+    },
+    "/projects/{project}/export/spans/count": {
+      "get": {
+        "operationId": "countSpans",
+        "tags": [
+          "export"
+        ],
+        "summary": "How many rows exportSpans would return for the same parameters, whatever the size.",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "type": "string",
+            "required": true,
+            "description": "The project the key belongs to."
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "type": "string",
+            "description": "Start of the range, included: RFC 3339 or unix seconds.",
+            "required": true
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "type": "string",
+            "description": "End of the range, not included: RFC 3339 or unix seconds. Default: now. At most the server's max_range_seconds after from.",
+            "required": false
+          },
+          {
+            "name": "service",
+            "in": "query",
+            "type": "string",
+            "description": "Application id.",
+            "required": false
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "type": "string",
+            "description": "Span name, e.g. POST /checkout.",
+            "required": false
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "type": "string",
+            "description": "ok, error or unset.",
+            "required": false,
+            "enum": [
+              "ok",
+              "error",
+              "unset"
+            ]
+          },
+          {
+            "name": "root",
+            "in": "query",
+            "type": "boolean",
+            "description": "Only root spans: one per request.",
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The count.",
+            "schema": {
+              "$ref": "#/definitions/CountResponse"
+            }
+          },
+          "400": {
+            "description": "The request is wrong (the message says how).",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "401": {
+            "description": "No API key.",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "403": {
+            "description": "The key cannot export this project (export needs an export key).",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "404": {
+            "description": "No such dataset.",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "502": {
+            "description": "The store could not run the export.",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      }
+    },
+    "/projects/{project}/export/metrics": {
+      "get": {
+        "operationId": "exportMetrics",
+        "tags": [
+          "export"
+        ],
+        "summary": "Export metric samples with their labels for a time range, streamed.",
+        "produces": [
+          "application/vnd.apache.arrow.stream",
+          "application/vnd.apache.parquet",
+          "application/x-ndjson",
+          "application/json"
+        ],
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "type": "string",
+            "required": true,
+            "description": "The project the key belongs to."
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "type": "string",
+            "description": "Start of the range, included: RFC 3339 or unix seconds.",
+            "required": true
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "type": "string",
+            "description": "End of the range, not included: RFC 3339 or unix seconds. Default: now. At most the server's max_range_seconds after from.",
+            "required": false
+          },
+          {
+            "name": "metric",
+            "in": "query",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "collectionFormat": "multi",
+            "required": true,
+            "description": "Metric names, 1 to 50 (repeat the parameter)."
+          },
+          {
+            "name": "match",
+            "in": "query",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "collectionFormat": "multi",
+            "required": false,
+            "description": "Label matchers, label=value (repeat the parameter)."
+          },
+          {
+            "name": "step",
+            "in": "query",
+            "type": "integer",
+            "description": "Seconds per step: one row per series and step. 0: the raw samples.",
+            "required": false,
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 86400,
+            "default": 0
+          },
+          {
+            "name": "agg",
+            "in": "query",
+            "type": "string",
+            "description": "With a step, how the samples of a step fold: avg, min, max, or last (for a counter, whose rate the caller works out).",
+            "required": false,
+            "enum": [
+              "avg",
+              "min",
+              "max",
+              "last"
+            ]
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "type": "string",
+            "description": "arrow (an Arrow IPC stream), parquet or ndjson (one JSON object per line).",
+            "required": false,
+            "enum": [
+              "arrow",
+              "parquet",
+              "ndjson"
+            ],
+            "default": "arrow"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The rows, oldest first, in the format asked for. X-Fleet-Rows is how many rows the stream has: a stream with fewer broke off.",
+            "schema": {
+              "type": "file"
+            },
+            "headers": {
+              "X-Fleet-Rows": {
+                "type": "integer",
+                "format": "int64",
+                "description": "How many rows the stream has."
+              },
+              "X-Fleet-Range": {
+                "type": "string",
+                "description": "The range exported, from/to in RFC 3339."
+              }
+            }
+          },
+          "400": {
+            "description": "The request is wrong (the message says how).",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "401": {
+            "description": "No API key.",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "403": {
+            "description": "The key cannot export this project (export needs an export key).",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "404": {
+            "description": "No such dataset.",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "413": {
+            "description": "More rows than one export may return: split the range (the body has the count).",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "429": {
+            "description": "The project already runs as many exports as it may: retry after Retry-After seconds.",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "502": {
+            "description": "The store could not run the export.",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      }
+    },
+    "/projects/{project}/export/metrics/count": {
+      "get": {
+        "operationId": "countMetrics",
+        "tags": [
+          "export"
+        ],
+        "summary": "How many rows exportMetrics would return for the same parameters, whatever the size.",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "type": "string",
+            "required": true,
+            "description": "The project the key belongs to."
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "type": "string",
+            "description": "Start of the range, included: RFC 3339 or unix seconds.",
+            "required": true
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "type": "string",
+            "description": "End of the range, not included: RFC 3339 or unix seconds. Default: now. At most the server's max_range_seconds after from.",
+            "required": false
+          },
+          {
+            "name": "metric",
+            "in": "query",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "collectionFormat": "multi",
+            "required": true,
+            "description": "Metric names, 1 to 50 (repeat the parameter)."
+          },
+          {
+            "name": "match",
+            "in": "query",
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "collectionFormat": "multi",
+            "required": false,
+            "description": "Label matchers, label=value (repeat the parameter)."
+          },
+          {
+            "name": "step",
+            "in": "query",
+            "type": "integer",
+            "description": "Seconds per step: one row per series and step. 0: the raw samples.",
+            "required": false,
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 86400,
+            "default": 0
+          },
+          {
+            "name": "agg",
+            "in": "query",
+            "type": "string",
+            "description": "With a step, how the samples of a step fold: avg, min, max, or last (for a counter, whose rate the caller works out).",
+            "required": false,
+            "enum": [
+              "avg",
+              "min",
+              "max",
+              "last"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The count.",
+            "schema": {
+              "$ref": "#/definitions/CountResponse"
+            }
+          },
+          "400": {
+            "description": "The request is wrong (the message says how).",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "401": {
+            "description": "No API key.",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "403": {
+            "description": "The key cannot export this project (export needs an export key).",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "404": {
+            "description": "No such dataset.",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "502": {
+            "description": "The store could not run the export.",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      }
+    },
+    "/projects/{project}/export/incidents": {
+      "get": {
+        "operationId": "exportIncidents",
+        "tags": [
+          "export"
+        ],
+        "summary": "The incidents that overlap a time range, oldest first, with their timings: the labels for the data.",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "type": "string",
+            "required": true,
+            "description": "The project the key belongs to."
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "type": "string",
+            "description": "Start: RFC 3339 or unix seconds. Default: the beginning.",
+            "required": false
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "type": "string",
+            "description": "End: RFC 3339 or unix seconds. Default: now.",
+            "required": false
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The incidents.",
+            "schema": {
+              "$ref": "#/definitions/IncidentsResponse"
+            }
+          },
+          "400": {
+            "description": "The request is wrong (the message says how).",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "401": {
+            "description": "No API key.",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "403": {
+            "description": "The key cannot export this project (export needs an export key).",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "500": {
+            "description": "The incidents could not be read.",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      }
+    },
+    "/projects/{project}/export": {
+      "get": {
+        "operationId": "describeExport",
+        "tags": [
+          "export"
+        ],
+        "summary": "What can be exported: the datasets and their columns, the formats and the limits.",
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "type": "string",
+            "required": true,
+            "description": "The project the key belongs to."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The description.",
+            "schema": {
+              "$ref": "#/definitions/ExportDescriptionResponse"
+            }
+          },
+          "401": {
+            "description": "No API key.",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          },
+          "403": {
+            "description": "The key cannot export this project (export needs an export key).",
+            "schema": {
+              "$ref": "#/definitions/Error"
+            }
+          }
+        }
+      }
     }
   },
   "definitions": {
@@ -934,6 +1772,197 @@
       "properties": {
         "data": {
           "$ref": "#/definitions/MetricResult"
+        }
+      }
+    },
+    "CountResponse": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "properties": {
+            "rows": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "max_rows": {
+              "type": "integer",
+              "format": "int64",
+              "description": "The most one export may return."
+            }
+          }
+        }
+      }
+    },
+    "ExportColumn": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      }
+    },
+    "ExportDataset": {
+      "type": "object",
+      "properties": {
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ExportColumn"
+          }
+        },
+        "formats": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "ExportDescription": {
+      "type": "object",
+      "properties": {
+        "datasets": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/ExportDataset"
+          }
+        },
+        "formats": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "max_range_seconds": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "max_rows": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "concurrency": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "range": {
+          "type": "string"
+        }
+      }
+    },
+    "ExportDescriptionResponse": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "$ref": "#/definitions/ExportDescription"
+        }
+      }
+    },
+    "IncidentTiming": {
+      "type": "object",
+      "description": "Seconds from the start to each milestone; absent when it has not happened.",
+      "properties": {
+        "detect_seconds": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "acknowledge_seconds": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "mitigate_seconds": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "resolve_seconds": {
+          "type": "integer",
+          "format": "int64"
+        }
+      }
+    },
+    "Incident": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "app": {
+          "type": "string",
+          "description": "The application id, e.g. /k8s/shop/checkout."
+        },
+        "severity": {
+          "type": "string",
+          "description": "critical, warning or info."
+        },
+        "state": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string",
+          "description": "detected or manual."
+        },
+        "resolution": {
+          "type": "string",
+          "description": "fixed, workaround, false_positive, duplicate or not_reproducible."
+        },
+        "summary": {
+          "type": "string"
+        },
+        "started_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "acknowledged_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "mitigated_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "resolved_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "closed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "reopened": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "timing": {
+          "$ref": "#/definitions/IncidentTiming"
+        }
+      }
+    },
+    "IncidentsResponse": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Incident"
+          }
         }
       }
     }

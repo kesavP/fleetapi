@@ -178,6 +178,9 @@ func TestExportInClickHouse(t *testing.T) {
 	if len(rows) != 2 || rows[0]["value"] != 1.5 || rows[1]["value"] != 5.5 {
 		t.Fatalf("avg per 60s step: %v", rows)
 	}
+	if rows[0]["time"] != t0.Format("2006-01-02T15:04:05.000Z") {
+		t.Fatalf("a step's time is a DateTime64(3), like a raw sample's (Arrow: timestamp[ms]): %v", rows[0]["time"])
+	}
 	m.Agg = "last"
 	if rows := ndjson(m); len(rows) != 2 || rows[0]["value"] != 3.0 || rows[1]["value"] != 7.0 {
 		t.Fatalf("last per step: %v", rows)

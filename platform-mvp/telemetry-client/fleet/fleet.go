@@ -23,6 +23,7 @@ import (
 	"github.com/go-openapi/strfmt"
 
 	"github.com/sojoner/kro-lab/platform-mvp/telemetry-client/client"
+	"github.com/sojoner/kro-lab/platform-mvp/telemetry-client/client/export"
 	"github.com/sojoner/kro-lab/platform-mvp/telemetry-client/client/logs"
 	"github.com/sojoner/kro-lab/platform-mvp/telemetry-client/client/metrics"
 	"github.com/sojoner/kro-lab/platform-mvp/telemetry-client/client/traces"
@@ -32,13 +33,18 @@ import (
 // DefaultTimeout is how long one call may take unless WithHTTPClient gives another client.
 const DefaultTimeout = 60 * time.Second
 
-// Client is the generated services, bound to one hub, project and key.
+// Client is the generated services, bound to one hub, project and key. Export needs an export key; the others take a read key (or an
+// export key, which reads as well).
 type Client struct {
 	Project string
 	Logs    logs.ClientService
 	Traces  traces.ClientService
 	Metrics metrics.ClientService
+	Export  export.ClientService
 }
+
+// The media types of an export, which the client copies to the writer it is given as they are.
+var exportMediaTypes = []string{"application/vnd.apache.arrow.stream", "application/vnd.apache.parquet", "application/x-ndjson"}
 
 type options struct {
 	httpClient *http.Client
@@ -73,8 +79,11 @@ func New(hubURL, project, readKey string, opts ...Option) (*Client, error) {
 	basePath := strings.TrimRight(u.Path, "/") + client.DefaultBasePath
 	t := httptransport.NewWithClient(u.Host, basePath, []string{u.Scheme}, o.httpClient)
 	t.DefaultAuthentication = httptransport.APIKeyAuth("X-API-Key", "header", strings.TrimSpace(readKey))
+	for _, mt := range exportMediaTypes {
+		t.Consumers[mt] = runtime.ByteStreamConsumer()
+	}
 	c := client.New(t, strfmt.Default)
-	return &Client{Project: project, Logs: c.Logs, Traces: c.Traces, Metrics: c.Metrics}, nil
+	return &Client{Project: project, Logs: c.Logs, Traces: c.Traces, Metrics: c.Metrics, Export: c.Export}, nil
 }
 
 // String, Int64 and Bool return a pointer, for the generated parameters' optional fields.

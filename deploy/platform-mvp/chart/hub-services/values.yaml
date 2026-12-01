@@ -123,6 +123,15 @@ telemetryIngest:
     profiles: 168h
   # Let the UI's ClickHouse page show the whole platform's table sizes and the server's disks. Off: a project sees only its own rows and size.
   exposeClusterInfo: false
+  # Bulk export (/api/v1/projects/<project>/export): a project's logs, spans and metric samples as Arrow, Parquet or NDJSON, and its incidents
+  # as labels, for training models (the Python SDK, platform-mvp/telemetry-sdk-python). It takes an export key: one per cluster is added to
+  # the telemetry-ingest-keys Secret as <cluster>.export when this is on. ClickHouse writes the format through its HTTP port (8123).
+  export:
+    enabled: false
+    maxRange: 24h          # longest range one call may ask for (the SDK cuts longer ones into chunks)
+    maxRows: 10000000      # most rows one call may return (more: 413, and the SDK splits the chunk)
+    concurrency: 2         # exports one project may run at a time (429 beyond)
+    maxExecution: 10m      # longest an export query may run in ClickHouse
   # Open incidents without anyone looking at a page. Every `interval`, each project's inbound request metrics are judged against an
   # availability and a latency objective, and an incident is opened (once) for an application that burns its error budget `burn` times
   # faster than allowed over both a 5-minute and a 1-hour window. The incident page's own detector is the same algorithm. It only ever OPENS

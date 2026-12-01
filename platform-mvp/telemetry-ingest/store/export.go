@@ -138,7 +138,7 @@ FROM traces_spans WHERE ` + where, p, nil
 				return "", nil, fmt.Errorf("export: agg %q is not avg, min, max or last", q.Agg)
 			}
 			p["step"] = strconv.Itoa(q.StepSec)
-			inner = "SELECT MetricName AS metric, SeriesHash, toStartOfInterval(Timestamp, toIntervalSecond({step:UInt32})) AS time, " + agg +
+			inner = "SELECT MetricName AS metric, SeriesHash, toDateTime64(toStartOfInterval(Timestamp, toIntervalSecond({step:UInt32})), 3, 'UTC') AS time, " + agg +
 				" AS value FROM metrics_samples WHERE " + samples + " GROUP BY metric, SeriesHash, time"
 		}
 		return `SELECT d.metric AS metric, l.SeriesLabels AS labels, d.time AS time, d.value AS value FROM (` + inner + `) AS d

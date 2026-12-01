@@ -58,15 +58,23 @@ stringData:
   {{- $ingest := randAlphaNum 32 }}
   {{- $read := randAlphaNum 32 }}
   {{- $manage := randAlphaNum 32 }}
+  {{- $export := randAlphaNum 32 }}
   {{- if and $keys $keys.data }}
   {{- $ingest = index $keys.data (printf "%s.ingest" .name) | default (b64enc $ingest) | b64dec }}
   {{- $read = index $keys.data (printf "%s.read" .name) | default (b64enc $read) | b64dec }}
   {{- $manage = index $keys.data (printf "%s.manage" .name) | default (b64enc $manage) | b64dec }}
+  {{- $export = index $keys.data (printf "%s.export" .name) | default (b64enc $export) | b64dec }}
   {{- end }}
   {{ .name }}.ingest: {{ $ingest | quote }}
   {{ .name }}.read: {{ $read | quote }}
   {{ .name }}.manage: {{ $manage | quote }}
-  {{- $projects = append $projects (dict "name" .name "ingestKeys" (list $ingest) "readKeys" (list $read) "manageKeys" (list $manage)) }}
+  {{- $p := dict "name" .name "ingestKeys" (list $ingest) "readKeys" (list $read) "manageKeys" (list $manage) }}
+  {{- if $.Values.telemetryIngest.export.enabled }}
+  {{- /* an export key reads like a read key and may also export in bulk: it is for a customer's training pipeline, not a browser */}}
+  {{ .name }}.export: {{ $export | quote }}
+  {{- $_ := set $p "exportKeys" (list $export) }}
+  {{- end }}
+  {{- $projects = append $projects $p }}
   {{- end }}
   projects.json: {{ dict "projects" $projects | toJson | quote }}
 ---
@@ -350,6 +358,14 @@ spec:
 {{- end }}
 {{- if $ti.exposeClusterInfo }}
             - --expose-cluster-info
+{{- end }}
+{{- if $ti.export.enabled }}
+            - --export
+            - --clickhouse-http-url=http://telemetry-clickhouse.{{ $ns }}.svc.cluster.local:8123
+            - --export-max-range={{ $ti.export.maxRange }}
+            - --export-max-rows={{ int64 $ti.export.maxRows }}
+            - --export-concurrency={{ int $ti.export.concurrency }}
+            - --export-max-execution={{ $ti.export.maxExecution }}
 {{- end }}
 {{- if and $nt.enabled $ti.detection.enabled }}
             - {{ printf "--notify-alertmanager-url=%s" $ntUrl | quote }}

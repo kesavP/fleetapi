@@ -263,4 +263,27 @@ for a in ("--storage-policy=tiered", "--cold-volume=cold", "--cold-after=72h"):
 print("ok: bucket disk, storage policy, keys from the Secret, restart on change, service flags")
 PY
 
+echo "== bulk export: off by default; on, its flags and one export key per cluster in projects.json"
+off="$(render --set telemetryIngest.enabled=true --set 'fleet.clusters[0].name=gke')"
+for needle in "--export" "clickhouse-http-url" "gke.export" "exportKeys"; do
+  grep -qF -- "$needle" <<<"$off" && fail "'$needle' rendered with export off"
+done
+on="$(render --set telemetryIngest.enabled=true --set 'fleet.clusters[0].name=gke' --set 'fleet.clusters[1].name=aks' \
+  --set telemetryIngest.export.enabled=true --set telemetryIngest.export.maxRows=5000000 --set telemetryIngest.export.maxRange=6h)"
+for want in "- --export" "--clickhouse-http-url=http://telemetry-clickhouse.monitoring.svc.cluster.local:8123" "--export-max-rows=5000000" \
+            "--export-max-range=6h" "--export-concurrency=2" "--export-max-execution=10m"; do
+  grep -qF -- "$want" <<<"$on" || fail "$want missing with export on"
+done
+python3 -c '
+import sys, yaml, json
+docs = [d for d in yaml.safe_load_all(sys.stdin) if d]
+sec = next(d for d in docs if d["kind"] == "Secret" and d["metadata"]["name"] == "telemetry-ingest-keys")["stringData"]
+projects = {p["name"]: p for p in json.loads(sec["projects.json"])["projects"]}
+for c in ("gke", "aks"):
+    p = projects[c]
+    assert p["exportKeys"] == [sec[c + ".export"]], p
+    assert len({sec[c + ".ingest"], sec[c + ".read"], sec[c + ".manage"], sec[c + ".export"]}) == 4, "every key is its own"
+' <<<"$on" || fail "the export keys do not match projects.json"
+echo "ok: export flags and keys appear only when it is on, and the projects file agrees with the Secret"
+
 echo "PASS"

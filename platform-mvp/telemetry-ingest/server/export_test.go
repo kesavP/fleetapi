@@ -140,11 +140,11 @@ func TestExportRefusesWhatIsTooBigOrWrong(t *testing.T) {
 	if res.StatusCode != 413 || body["rows"] != 5000.0 || !strings.Contains(body["error"].(string), "split the range") {
 		t.Fatalf("%d %v", res.StatusCode, body)
 	}
-	res = getResp(t, base+"us/export/logs?from=2026-11-24T00:00:00Z&to=2026-11-24T01:00:00Z&count_only=true", usExport)
+	res = getResp(t, base+"us/export/logs/count?from=2026-11-24T00:00:00Z&to=2026-11-24T01:00:00Z", usExport)
 	json.NewDecoder(res.Body).Decode(&body)
 	res.Body.Close()
 	if res.StatusCode != 200 || body["data"].(map[string]any)["rows"] != 5000.0 {
-		t.Fatalf("count_only answers whatever the size: %d %v", res.StatusCode, body)
+		t.Fatalf("count answers whatever the size: %d %v", res.StatusCode, body)
 	}
 	for path, want := range map[string]string{
 		"us/export/logs": "from is required",

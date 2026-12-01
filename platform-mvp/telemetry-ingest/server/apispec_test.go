@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sojoner/kro-lab/platform-mvp/telemetry-ingest/incident"
 	"github.com/sojoner/kro-lab/platform-mvp/telemetry-ingest/model"
 	"github.com/sojoner/kro-lab/platform-mvp/telemetry-ingest/store"
 )
@@ -136,7 +138,7 @@ func TestAPISpecOperationsAnswerAndMatchTheClientFixtures(t *testing.T) {
 		})
 		q := []string{}
 		for _, r := range op.required {
-			q = append(q, r+"=up")
+			q = append(q, r+"="+sampleValue(r))
 		}
 		if len(q) > 0 {
 			url += "?" + strings.Join(q, "&")
@@ -144,9 +146,15 @@ func TestAPISpecOperationsAnswerAndMatchTheClientFixtures(t *testing.T) {
 		if op.method != "GET" {
 			t.Fatalf("%s: only GET operations are described, not %s", op.id, op.method)
 		}
-		code, body := get(t, base+url, usRead)
+		code, body, ctype := getWithType(t, base+url, usRead)
 		if code != 200 {
 			t.Errorf("%s (%s): %d %s: the spec describes a route the server does not answer", op.id, url, code, body)
+			continue
+		}
+		if !strings.HasPrefix(ctype, "application/json") { // an export's stream: no JSON fixture
+			if body != fixtureExportBody {
+				t.Errorf("%s: the stream is %q", op.id, body)
+			}
 			continue
 		}
 		var pretty bytes.Buffer
@@ -175,11 +183,59 @@ func TestAPISpecOperationsAnswerAndMatchTheClientFixtures(t *testing.T) {
 	}
 }
 
-// fixtureServer is the real query handlers over fixtureReader.
+// sampleValue is a value for a required query parameter that the handlers accept.
+func sampleValue(name string) string {
+	switch name {
+	case "from":
+		return "2026-11-23T09:00:00Z"
+	case "metric":
+		return "container_resources_cpu_usage_seconds_total"
+	}
+	return "up"
+}
+
+func getWithType(t *testing.T, url, key string) (int, string, string) {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, url, nil)
+	req.Header.Set("X-API-Key", key)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	return res.StatusCode, string(b), res.Header.Get("Content-Type")
+}
+
+const fixtureExportBody = "the export's bytes"
+
+// fixtureExportStore and fixtureIncidents answer the export handlers with fixed rows.
+type fixtureExportStore struct{}
+
+func (fixtureExportStore) Count(context.Context, store.ExportQuery) (uint64, error) { return 2, nil }
+func (fixtureExportStore) Stream(_ context.Context, _ store.ExportQuery, _ string, w io.Writer) (int64, error) {
+	n, err := io.WriteString(w, fixtureExportBody)
+	return int64(n), err
+}
+
+type fixtureIncidents struct{}
+
+func (fixtureIncidents) Between(context.Context, string, time.Time, time.Time) ([]incident.Incident, error) {
+	resolved, ack := specT0.Add(40*time.Minute), specT0.Add(5*time.Minute)
+	inc := incident.Incident{ID: "inc-0001", Project: "us", Title: "checkout is failing", App: "/k8s/shop/checkout", Severity: incident.Critical,
+		State: incident.Resolved, Source: incident.Detected, Resolution: incident.Fixed, StartedAt: specT0, CreatedAt: specT0.Add(2 * time.Minute),
+		UpdatedAt: resolved, AcknowledgedAt: &ack, ResolvedAt: &resolved, Evidence: []incident.Evidence{}}
+	inc.Timing = incident.TimingOf(inc)
+	return []incident.Incident{inc}, nil
+}
+
+// fixtureServer is the real query and export handlers over fixtureReader and the fixture export store. The read key may export here.
 func fixtureServer(t *testing.T) string {
 	t.Helper()
 	mux := http.NewServeMux()
 	(&Query{Projects: registry(t), Reader: fixtureReader{}, Log: quiet, DefaultRange: time.Hour, MaxSeries: 500, MaxPoints: 1000}).Register(mux)
+	(&Export{Projects: exportKeys{usRead: "us"}, Store: fixtureExportStore{}, Incidents: fixtureIncidents{}, Log: quiet,
+		MaxRange: 100 * 365 * 24 * time.Hour, MaxRows: 1_000_000, Concurrency: 2}).Register(mux)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv.URL
@@ -203,6 +259,16 @@ func TestAPISpecDescribesEveryReadRoute(t *testing.T) {
 	for _, m := range found {
 		route := "GET /api/v1/projects/{project}/" + m[1]
 		if !described[route] {
+			t.Errorf("%s is served but not in telemetry-client/api/swagger.json", route)
+		}
+	}
+	// Export serves /export/{dataset}: every dataset, its count, the incidents and the description must be described.
+	routes := []string{"export", "export/incidents"}
+	for ds := range store.ExportDatasets {
+		routes = append(routes, "export/"+ds, "export/"+ds+"/count")
+	}
+	for _, r := range routes {
+		if route := "GET /api/v1/projects/{project}/" + r; !described[route] {
 			t.Errorf("%s is served but not in telemetry-client/api/swagger.json", route)
 		}
 	}
