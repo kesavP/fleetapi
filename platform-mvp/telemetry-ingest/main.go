@@ -149,6 +149,13 @@ func main() {
 		log.Info("analysis of incidents on", "model", cfg.AnalysisModel)
 	}
 	inc.Register(mux)
+	// Bulk export for export keys (the Python SDK's data path), streamed from ClickHouse's HTTP interface.
+	if cfg.Export {
+		(&server.Export{Projects: reg, Incidents: incidents, Log: log, MaxRange: cfg.ExportMaxRange, MaxRows: cfg.ExportMaxRows,
+			Concurrency: cfg.ExportConcurrency, Store: &store.Exporter{URL: cfg.ClickHouseHTTPURL, Database: cfg.ClickHouseDatabase,
+				User: cfg.ClickHouseUser, Password: cfg.ClickHousePassword, MaxExecution: cfg.ExportMaxExecution}}).Register(mux)
+		log.Info("bulk export on", "clickhouse_http", cfg.ClickHouseHTTPURL, "max_range", cfg.ExportMaxRange.String(), "max_rows", cfg.ExportMaxRows)
+	}
 	ruleSet := rules.NewManager(s.Rules(), cfg.RulesDefaults)
 	(&server.Rules{Projects: reg, Manager: ruleSet, Log: log}).Register(mux)
 	// The costs are a feature: /features always says whether they are on, and /costs answers only when they are.

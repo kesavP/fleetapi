@@ -1,7 +1,8 @@
 // Package project maps API keys to projects. A project is one fleet cluster
 // (or any other telemetry source); its ingest keys let an agent write, its
 // read keys let a caller query, and its manage keys let a caller change the
-// project's incidents (a manage key also reads them). A key is valid for exactly one project, and a
+// project's incidents (a manage key also reads them), and its export keys let a caller read AND export it in bulk (the data API's
+// /export routes, for training models on it). A key is valid for exactly one project, and a
 // key that is unknown is rejected: there is no default project.
 package project
 
@@ -29,6 +30,9 @@ type Entry struct {
 	// ManageKeys may change the project's incidents. They are kept apart from read keys on purpose: a read key is held by a browser, and
 	// must never be able to change anything.
 	ManageKeys []string `json:"manageKeys"`
+	// ExportKeys read the project like a read key and may also export it in bulk (/export). Bulk export is a separate grant: it reads a
+	// project's whole history in a few calls, so a read key held by a browser cannot do it.
+	ExportKeys []string `json:"exportKeys,omitempty"`
 }
 
 type file struct {
@@ -39,6 +43,7 @@ type snapshot struct {
 	ingest map[[32]byte]string
 	read   map[[32]byte]string
 	manage map[[32]byte]string
+	export map[[32]byte]string
 	names  map[string]bool // the projects the file lists
 }
 
@@ -123,7 +128,7 @@ func Parse(data []byte) (*snapshot, error) {
 	if len(f.Projects) == 0 {
 		return nil, fmt.Errorf("projects file lists no projects")
 	}
-	s := &snapshot{ingest: map[[32]byte]string{}, read: map[[32]byte]string{}, manage: map[[32]byte]string{}, names: map[string]bool{}}
+	s := &snapshot{ingest: map[[32]byte]string{}, read: map[[32]byte]string{}, manage: map[[32]byte]string{}, export: map[[32]byte]string{}, names: map[string]bool{}}
 	names := map[string]bool{}
 	used := map[[32]byte]string{}
 	add := func(dst map[[32]byte]string, name, kind, key string) error {
@@ -147,7 +152,7 @@ func Parse(data []byte) (*snapshot, error) {
 		}
 		names[e.Name] = true
 		s.names[e.Name] = true
-		if len(e.IngestKeys)+len(e.ReadKeys)+len(e.ManageKeys) == 0 {
+		if len(e.IngestKeys)+len(e.ReadKeys)+len(e.ManageKeys)+len(e.ExportKeys) == 0 {
 			return nil, fmt.Errorf("project %q has no keys", e.Name)
 		}
 		for _, k := range e.IngestKeys {
@@ -165,20 +170,35 @@ func Parse(data []byte) (*snapshot, error) {
 				return nil, err
 			}
 		}
+		for _, k := range e.ExportKeys {
+			if err := add(s.export, e.Name, "export", k); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return s, nil
 }
 
 func (r *Registry) IngestProject(key string) (string, bool) { return r.lookup(key, kindIngest) }
-func (r *Registry) ReadProject(key string) (string, bool)   { return r.lookup(key, kindRead) }
 func (r *Registry) ManageProject(key string) (string, bool) { return r.lookup(key, kindManage) }
+
+// ReadProject is the project a key may read: a read key's, or an export key's (which reads as well).
+func (r *Registry) ReadProject(key string) (string, bool) {
+	if p, ok := r.lookup(key, kindRead); ok {
+		return p, true
+	}
+	return r.lookup(key, kindExport)
+}
+
+// ExportProject is the project a key may export in bulk: export keys only.
+func (r *Registry) ExportProject(key string) (string, bool) { return r.lookup(key, kindExport) }
 
 // Projects lists every project the file names, in order of name. The incident detector looks at each of them.
 func (r *Registry) Projects() []string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	seen := map[string]bool{}
-	for _, m := range []map[[32]byte]string{r.cur.ingest, r.cur.read, r.cur.manage} {
+	for _, m := range []map[[32]byte]string{r.cur.ingest, r.cur.read, r.cur.manage, r.cur.export} {
 		for _, name := range m {
 			seen[name] = true
 		}
@@ -197,6 +217,7 @@ const (
 	kindIngest kind = iota
 	kindRead
 	kindManage
+	kindExport
 )
 
 func (r *Registry) lookup(key string, k kind) (string, bool) {
@@ -212,6 +233,8 @@ func (r *Registry) lookup(key string, k kind) (string, bool) {
 		m = r.cur.ingest
 	case kindManage:
 		m = r.cur.manage
+	case kindExport:
+		m = r.cur.export
 	}
 	name, ok := m[h]
 	if !ok && k == kindIngest {

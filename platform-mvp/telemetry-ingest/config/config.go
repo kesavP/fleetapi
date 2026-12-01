@@ -32,6 +32,15 @@ type Config struct {
 	// They describe the platform every project shares, so they are off unless asked for.
 	ExposeClusterInfo bool
 
+	// Bulk export (server/export.go): a project's logs, spans and metric samples as Arrow, Parquet or NDJSON, for an export key. It goes
+	// through ClickHouse's HTTP interface (ClickHouseHTTPURL), so ClickHouse writes the format. Off unless Export is set.
+	Export             bool
+	ClickHouseHTTPURL  string
+	ExportMaxRange     time.Duration
+	ExportMaxRows      uint64
+	ExportConcurrency  int
+	ExportMaxExecution time.Duration
+
 	// Tiered storage. StoragePolicy names a ClickHouse storage policy (set up in the server's configuration, e.g. a local disk plus a
 	// bucket) for the four big tables; ColdVolume is its slow volume and ColdAfter how old data must be before it moves there.
 	// Empty StoragePolicy: everything stays on the default disk.
@@ -125,6 +134,12 @@ func Parse(args []string) (Config, error) {
 	fs.BoolVar(&c.ClickHouseTLS, "clickhouse-tls", false, "Connect to ClickHouse over TLS")
 	fs.BoolVar(&c.ClickHouseCreateDatabase, "clickhouse-create-database", true, "Create the database when it is missing")
 	fs.BoolVar(&c.ExposeClusterInfo, "expose-cluster-info", false, "Show whole-table sizes and the server's disks to every project's read key (they describe the platform all projects share)")
+	fs.BoolVar(&c.Export, "export", false, "Serve bulk export (/api/v1/projects/{project}/export) to export keys; needs --clickhouse-http-url")
+	fs.StringVar(&c.ClickHouseHTTPURL, "clickhouse-http-url", "", "ClickHouse's HTTP interface (such as http://clickhouse:8123), which bulk export streams from")
+	fs.DurationVar(&c.ExportMaxRange, "export-max-range", 24*time.Hour, "Longest range one export call may ask for")
+	fs.Uint64Var(&c.ExportMaxRows, "export-max-rows", 10_000_000, "Most rows one export call may return (more: 413, the caller splits the range)")
+	fs.IntVar(&c.ExportConcurrency, "export-concurrency", 2, "Exports one project may run at a time")
+	fs.DurationVar(&c.ExportMaxExecution, "export-max-execution", 10*time.Minute, "Longest an export query may run in ClickHouse")
 	fs.StringVar(&c.StoragePolicy, "storage-policy", "", "ClickHouse storage policy for the metrics, traces, logs and profile tables (empty = the default disk only)")
 	fs.StringVar(&c.ColdVolume, "cold-volume", "", "The storage policy's slow volume, where old data moves (needs --storage-policy and --cold-after)")
 	fs.DurationVar(&c.ColdAfter, "cold-after", 0, "Move data older than this to the cold volume (0 = never); must be shorter than every ttl")
@@ -229,6 +244,10 @@ func Parse(args []string) (Config, error) {
 		return Config{}, fmt.Errorf("cold-after must be at least 1h")
 	case c.ColdAfter > 0 && c.ColdAfter >= min(c.TTLMetrics, c.TTLTraces, c.TTLLogs, c.TTLProfiles):
 		return Config{}, fmt.Errorf("cold-after must be shorter than every ttl, or data would be deleted before it moved")
+	case c.Export && c.ClickHouseHTTPURL == "":
+		return Config{}, fmt.Errorf("export needs clickhouse-http-url")
+	case c.Export && (c.ExportMaxRange < time.Minute || c.ExportMaxRows < 1 || c.ExportConcurrency < 1 || c.ExportMaxExecution < time.Second):
+		return Config{}, fmt.Errorf("export-max-range must be at least 1m, export-max-rows and export-concurrency at least 1, export-max-execution at least 1s")
 	case c.BatchRows < 1:
 		return Config{}, fmt.Errorf("batch-rows must be at least 1")
 	case c.MaxBuffered < c.BatchRows:

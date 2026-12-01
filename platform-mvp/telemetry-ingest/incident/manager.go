@@ -270,6 +270,45 @@ func (m *Manager) List(ctx context.Context, project string, f Filter) ([]Inciden
 	return out, skipped, nil
 }
 
+// MaxExport is how many of the newest incidents an export looks through.
+const MaxExport = 5000
+
+// Between returns the project's incidents that overlap [from, to) (from when they started to when they were resolved, or now), oldest
+// first, from the MaxExport most recently created: the labels an export gives with the data. Incidents whose record does not fold are
+// left out, as in List.
+func (m *Manager) Between(ctx context.Context, project string, from, to time.Time) ([]Incident, error) {
+	groups, err := m.store.Recent(ctx, project, MaxExport)
+	if err != nil {
+		return nil, err
+	}
+	var out []Incident
+	for _, evs := range groups {
+		inc, err := Fold(evs)
+		if err != nil {
+			m.log.Warn("incident record does not fold; left out of the export", "project", project, "error", err)
+			continue
+		}
+		start := inc.StartedAt
+		if start.IsZero() {
+			start = inc.CreatedAt
+		}
+		end := time.Now()
+		if inc.ResolvedAt != nil {
+			end = *inc.ResolvedAt
+		}
+		if start.Before(to) && !end.Before(from) {
+			out = append(out, inc)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].StartedAt.Equal(out[j].StartedAt) {
+			return out[i].StartedAt.Before(out[j].StartedAt)
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out, nil
+}
+
 // MaxStatsDays is the longest window Stats looks at.
 const MaxStatsDays = 90
 

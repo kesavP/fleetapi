@@ -207,3 +207,41 @@ func TestIssuedIngestKeysAreAcceptedForIngestOnlyAndOnlyForAProjectTheFileLists(
 		t.Fatal("an issued key outlived its project")
 	}
 }
+
+func TestExportKeysReadAndExportAndNothingElse(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "p.json")
+	body := `{"projects":[{"name":"us","readKeys":["us-read-key-00000001"],"exportKeys":["us-export-key-000001"],"manageKeys":["us-manage-key-000001"]},
+ {"name":"ml","exportKeys":["ml-export-key-000001"]}]}`
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, ok := r.ExportProject("us-export-key-000001"); !ok || n != "us" {
+		t.Fatalf("export: %q %v", n, ok)
+	}
+	if n, ok := r.ReadProject("us-export-key-000001"); !ok || n != "us" {
+		t.Fatal("an export key reads too")
+	}
+	for _, k := range []string{"us-read-key-00000001", "us-manage-key-000001"} {
+		if _, ok := r.ExportProject(k); ok {
+			t.Fatalf("%s must not export", k)
+		}
+	}
+	if _, ok := r.ManageProject("us-export-key-000001"); ok {
+		t.Fatal("an export key must not manage")
+	}
+	if _, ok := r.IngestProject("us-export-key-000001"); ok {
+		t.Fatal("an export key must not ingest")
+	}
+	if got := strings.Join(r.Projects(), ","); got != "ml,us" {
+		t.Fatalf("a project with only export keys is a project: %s", got)
+	}
+	dup := `{"projects":[{"name":"us","readKeys":["0123456789abcdef"],"exportKeys":["0123456789abcdef"]}]}`
+	os.WriteFile(p, []byte(dup), 0o600)
+	if _, err := Load(p); err == nil {
+		t.Fatal("a key that is both read and export is refused")
+	}
+}
